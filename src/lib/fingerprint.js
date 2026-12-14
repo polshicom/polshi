@@ -498,10 +498,17 @@ function extractNumericTarget(text) {
 // to avoid misfiring on coincidental small numbers elsewhere in the text
 // (e.g. "Top 3 song", "Group of 7").
 function extractCountTarget(text) {
-  // "no rate cuts" / "zero dissenting votes" — treat as count 0.
-  if (/\b(no|zero)\s+(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?)\b/i.test(text)) return 0
+  // Explicit digits take priority — more reliable than inferring "zero"
+  // from loose phrasing, and avoids a boilerplate "...resolves NO if
+  // zero cuts occur" line buried in a market's rules text silently
+  // overriding an explicit subtitle count like "- 2 cuts".
   const match = text.match(/\b(\d{1,3})\s*(?:\+|or more|or fewer|or less)?\s*(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?|times?|meetings?)\b/i)
   if (match) return parseInt(match[1], 10)
+
+  // "no rate cuts" / "zero dissenting votes" / "no Fed rate hikes" —
+  // allow up to two words between "no/zero" and the counting noun so
+  // phrasing like "no Fed rate cuts" (not just "no rate cuts") matches.
+  if (/\b(no|zero)\b(?:\s+\w+){0,2}\s+(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?)\b/i.test(text)) return 0
   return null
 }
 
@@ -609,7 +616,12 @@ export function buildFingerprint(market) {
   const yearInText = extractYearFromText(combined)
   const monthInText = extractMonthFromText(combined)
   const numericTarget = extractNumericTarget(combined)
-  const countTarget = extractCountTarget(combined)
+  // Question text only, not combined with description — a market's
+  // rules/description often restates the resolution criteria in ways
+  // that incidentally contain "zero"/"no" phrasing unrelated to the
+  // actual count being asked about (e.g. "...resolves NO if zero cuts
+  // occur"), which would silently override an explicit count elsewhere.
+  const countTarget = extractCountTarget(q)
   const polarity = detectPolarity(q)
   const qKeywords = extractKeywords(q)
   const descKeywords = desc ? extractKeywords(desc).slice(0, 10) : []
