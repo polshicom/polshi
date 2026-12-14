@@ -1,5 +1,6 @@
 import { Inter, Geist } from 'next/font/google'
 import { SpeedInsights } from '@vercel/speed-insights/next'
+import { Analytics } from '@vercel/analytics/next'
 import './globals.css'
 import '../styles/landing.css'
 import '../styles/auth.css'
@@ -40,6 +41,7 @@ export default function RootLayout({ children }) {
       <body className={inter.className}>
         {children}
         <SpeedInsights />
+        <Analytics />
       </body>
     </html>
   )
