@@ -134,6 +134,13 @@ const KNOWN_ENTITIES = [
   { pattern: /\b(PSG|Paris\s+Saint.Germain)\b/i, canonical: 'PSG' },
   { pattern: /\b(Juventus)\b/i, canonical: 'Juventus' },
   { pattern: /\b(Inter\s+Milan)\b/i, canonical: 'Inter Milan' },
+  // Bare "Milan" (not preceded by "Inter") most commonly refers to AC
+  // Milan — a different club. Without this, "Milan" gets picked up by
+  // the generic proper-noun fallback as its own entity, and the
+  // matcher's substring-based primary-entity check ("inter milan"
+  // .includes("milan")) falsely treats AC Milan and Inter Milan as the
+  // same subject.
+  { pattern: /\b(?<!Inter\s)Milan\b/i, canonical: 'AC Milan' },
   { pattern: /\b(Borussia\s+Dortmund|Dortmund)\b/i, canonical: 'Dortmund' },
   // Sports individuals
   { pattern: /\b(LeBron\s+James|LeBron)\b/i, canonical: 'LeBron James' },
@@ -189,6 +196,23 @@ const KNOWN_ENTITIES = [
   { pattern: /\b(Belgium)\b/i, canonical: 'Belgium' },
   { pattern: /\b(Austria)\b/i, canonical: 'Austria' },
   { pattern: /\b(Switzerland)\b/i, canonical: 'Switzerland' },
+  // US states/cities — without these, "hurricane landfall in Hawaii" and
+  // "hurricane landfall in Tampa" share no entity signal at all despite
+  // being about completely different places, since neither extraction
+  // path otherwise canonicalizes place names distinctly from each other.
+  { pattern: /\b(Hawaii)\b/i, canonical: 'Hawaii' },
+  { pattern: /\b(Florida)\b/i, canonical: 'Florida' },
+  { pattern: /\b(Tampa)\b/i, canonical: 'Tampa' },
+  { pattern: /\b(Miami)\b/i, canonical: 'Miami' },
+  { pattern: /\b(Doral)\b/i, canonical: 'Doral' },
+  { pattern: /\b(Texas)\b/i, canonical: 'Texas' },
+  { pattern: /\b(California)\b/i, canonical: 'California' },
+  { pattern: /\b(New\s+York)\b/i, canonical: 'New York' },
+  { pattern: /\b(Puerto\s+Rico)\b/i, canonical: 'Puerto Rico' },
+  { pattern: /\b(Louisiana)\b/i, canonical: 'Louisiana' },
+  { pattern: /\b(Alabama)\b/i, canonical: 'Alabama' },
+  { pattern: /\b(Georgia)\b/i, canonical: 'Georgia (US)' },
+  { pattern: /\b(Washington(?!\s+Commanders))\b/i, canonical: 'Washington' },
   { pattern: /\b(S&P\s*500|SPX|SPY)\b/i, canonical: 'S&P 500' },
   { pattern: /\b(Dow\s*Jones|DJIA|DJI)\b/i, canonical: 'Dow Jones' },
   { pattern: /\b(Nasdaq|QQQ)\b/i, canonical: 'Nasdaq' },
@@ -466,6 +490,21 @@ function extractNumericTarget(text) {
   return null
 }
 
+// Small counts ("9 rate cuts", "0 dissenting votes", "4 launches") never
+// clear extractNumericTarget's \d{3,} floor, which was built for
+// magnitudes like prices — so two markets differing only in the count
+// they're asking about ("9 Fed rate cuts" vs "0 rate cuts") got no
+// numeric-mismatch signal at all. Scoped specifically to counting nouns
+// to avoid misfiring on coincidental small numbers elsewhere in the text
+// (e.g. "Top 3 song", "Group of 7").
+function extractCountTarget(text) {
+  // "no rate cuts" / "zero dissenting votes" — treat as count 0.
+  if (/\b(no|zero)\s+(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?)\b/i.test(text)) return 0
+  const match = text.match(/\b(\d{1,3})\s*(?:\+|or more|or fewer|or less)?\s*(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?|times?|meetings?)\b/i)
+  if (match) return parseInt(match[1], 10)
+  return null
+}
+
 // ── Polarity Detection ───────────────────────────────
 
 function detectPolarity(text) {
@@ -570,6 +609,7 @@ export function buildFingerprint(market) {
   const yearInText = extractYearFromText(combined)
   const monthInText = extractMonthFromText(combined)
   const numericTarget = extractNumericTarget(combined)
+  const countTarget = extractCountTarget(combined)
   const polarity = detectPolarity(q)
   const qKeywords = extractKeywords(q)
   const descKeywords = desc ? extractKeywords(desc).slice(0, 10) : []
@@ -587,6 +627,7 @@ export function buildFingerprint(market) {
     yearInText,
     monthInText,
     numericTarget,
+    countTarget,
     polarity,
     keywords,
     _question: q,

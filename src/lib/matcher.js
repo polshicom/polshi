@@ -370,6 +370,21 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
       penalty += 10
       reasons.push('no shared entities')
     }
+
+    // Partial overlap with a DIFFERENT extra entity on each side is its
+    // own signal, independent of the overlap-ratio bonus above — e.g.
+    // "Trump visit Greenland" vs "Trump visit Trump National Doral"
+    // share "Trump" (clearing the >=0.5 bonus threshold since each side
+    // only has 2 entities) but differ on the entity that actually
+    // distinguishes the claim (Greenland vs Doral). The overlap bonus
+    // alone doesn't catch this because it only looks at how much
+    // overlaps, never at what's left over on each side.
+    const pmExtra = pmEntities.size - entityOverlap
+    const kmExtra = kmEntities.size - entityOverlap
+    if (pmExtra > 0 && kmExtra > 0) {
+      penalty += 8
+      reasons.push('differing extra entities')
+    }
   }
 
   // Signal 4: Topic match from fingerprints
@@ -438,6 +453,20 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
     if (ratio >= 0.95) { bonus += 15; reasons.push('same target') }
     else if (ratio >= 0.8) { bonus += 5; reasons.push('close target') }
     else if (ratio < 0.5) { penalty += 15; reasons.push('diff target') }
+  }
+
+  // Signal 9b: Small-count target match ("9 rate cuts" vs "0 rate
+  // cuts") — numericTarget's \d{3,} floor never catches these, so two
+  // markets differing only in the count they ask about had no numeric
+  // signal at all. Absolute difference, not ratio, since a ratio check
+  // breaks down whenever either side is 0.
+  const pmCount = pmFp.countTarget
+  const kmCount = kmFp.countTarget
+  if (pmCount != null && kmCount != null) {
+    const diff = Math.abs(pmCount - kmCount)
+    if (diff === 0) { bonus += 15; reasons.push('same count') }
+    else if (diff <= 1) { bonus += 5; reasons.push('close count') }
+    else { penalty += 15; reasons.push('diff count') }
   }
 
   // Signal 10: Polarity match
