@@ -387,6 +387,17 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
       penalty += 8
       reasons.push('differing extra entities')
     }
+  } else if (pmEntities.size > 0 || kmEntities.size > 0) {
+    // One side has a recognizable entity, the other has NONE at all —
+    // e.g. "Taylor Swift pregnant" vs "Will SHREK 5 be delayed?" (the
+    // all-caps "SHREK" and bare "5" never match the proper-noun
+    // regex, so that side's entity set comes up empty). The entire
+    // entity-comparison block above is gated on BOTH sides having at
+    // least one entity, so this asymmetric case silently skipped every
+    // disambiguating check that otherwise exists — losing the only
+    // signal that could have caught two completely unrelated claims.
+    penalty += 10
+    reasons.push('entity presence asymmetry')
   }
 
   // Signal 4: Topic match from fingerprints
@@ -431,6 +442,15 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
     ) {
       bonus += 3
       reasons.push('similar action')
+    } else if (
+      (pmFp.action === 'win' && kmFp.action === 'finalist') ||
+      (pmFp.action === 'finalist' && kmFp.action === 'win')
+    ) {
+      // "Will X win the MVP" vs "MVP Finalists - X" — being a finalist
+      // is a much higher-probability, different claim than winning.
+      // Worth a much stronger penalty than a generic action mismatch.
+      penalty += 20
+      reasons.push('win vs finalist/qualifier')
     } else {
       penalty += 6
       reasons.push('diff action')
@@ -443,6 +463,34 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
   // Signal 6: Scope match (tournament vs group vs match)
   if (pmFp.scope && kmFp.scope) {
     if (pmFp.scope !== kmFp.scope) { penalty += 15; reasons.push('diff scope') }
+  }
+
+  // Signal 6a: League/sport match — "Milwaukee Bucks win the NBA
+  // Finals" was matching "2027 Pro Baseball Champion - Milwaukee"
+  // purely on shared city name; detectTopic buckets every sport into
+  // one 'sports_championship' topic with no concept of which sport.
+  // Checked independently of topic for exactly that reason.
+  if (pmFp.league && kmFp.league && pmFp.league !== kmFp.league) {
+    penalty += 25
+    reasons.push('diff league')
+  }
+
+  // Signal 6a2: Narrowing qualifier mismatch — "best AI model" vs
+  // "best CODING model - same company" share an entity and a date but
+  // ask fundamentally different-scope questions. A qualifier word
+  // present on exactly one side is a sharper, more deterministic
+  // signal than the generic "topic unclear" check, so it's weighted
+  // closer to the scope/league penalties above rather than the weak
+  // default.
+  const pmQualifiers = pmFp.qualifiers || new Set()
+  const kmQualifiers = kmFp.qualifiers || new Set()
+  if (pmQualifiers.size > 0 || kmQualifiers.size > 0) {
+    const sharedQualifiers = [...pmQualifiers].some(q => kmQualifiers.has(q))
+    const onlyOneSideHasAny = (pmQualifiers.size > 0) !== (kmQualifiers.size > 0)
+    if (onlyOneSideHasAny || (!sharedQualifiers && pmQualifiers.size > 0 && kmQualifiers.size > 0)) {
+      penalty += 15
+      reasons.push('narrowing qualifier mismatch')
+    }
   }
 
   // Signal 6b: Election stage match — "win the general election",
@@ -490,8 +538,12 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
   // breaks down whenever either side is 0.
   const pmCount = pmFp.countTarget
   const kmCount = kmFp.countTarget
-  if (pmCount != null && kmCount != null) {
-    const diff = Math.abs(pmCount - kmCount)
+  if (pmCount != null && kmCount != null && pmCount.noun === kmCount.noun) {
+    // Only compare counts of the same thing ("cuts" vs "cuts") — two
+    // markets each counting a DIFFERENT kind of event ("government
+    // shutdowns" vs "Millennium Prize solutions") that happen to name
+    // the same number aren't "matching," they're coincidental.
+    const diff = Math.abs(pmCount.value - kmCount.value)
     if (diff === 0) { bonus += 15; reasons.push('same count') }
     else if (diff <= 1) { bonus += 5; reasons.push('close count') }
     else { penalty += 15; reasons.push('diff count') }

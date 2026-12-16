@@ -172,6 +172,15 @@ const KNOWN_ENTITIES = [
   { pattern: /\b(Canada)\b/i, canonical: 'Canada' },
   { pattern: /\b(Mexico)\b/i, canonical: 'Mexico' },
   { pattern: /\b(Japan)\b/i, canonical: 'Japan' },
+  // The US was missing from this list entirely despite dozens of other
+  // countries being covered — let "China's inflation rate" vs "US core
+  // CPI vs headline CPI" actually register as different countries
+  // instead of coasting through on a shared 'inflation' topic alone.
+  // The abbreviation form is deliberately case-SENSITIVE — with /i it
+  // would match the common pronoun "us" in literally any text, turning
+  // nearly every market into a false "United States" entity.
+  { pattern: /\b(United\s+States)\b/i, canonical: 'United States' },
+  { pattern: /\b(USA|U\.S\.A?\.?)\b/, canonical: 'United States' },
   { pattern: /\b(India)\b/i, canonical: 'India' },
   { pattern: /\b(United\s+Kingdom|\bUK\b)\b/i, canonical: 'United Kingdom' },
   { pattern: /\b(New\s+Zealand)\b/i, canonical: 'New Zealand' },
@@ -294,6 +303,21 @@ function extractEntities(text) {
     }
   }
 
+  // ALL-CAPS proper nouns/titles (e.g. "SHREK", brand names, acronyms
+  // that aren't common institution abbreviations) — the pattern above
+  // requires lowercase letters after the capital, so "SHREK 5" was
+  // extracting zero entities, silently disabling every disambiguating
+  // entity check for that market.
+  const allCaps = text.matchAll(/\b([A-Z]{3,})\b/g)
+  const commonAcronyms = new Set(['THE', 'AND', 'FOR', 'NOT', 'BUT', 'ARE', 'WAS', 'HAS',
+    'YES', 'WILL', 'NBA', 'NFL', 'MLB', 'NHL', 'MLS', 'UFC', 'CEO', 'CFO', 'IPO',
+    'GDP', 'CPI', 'FED', 'AGI', 'USA', 'NATO', 'OPEC'])
+  for (const m of allCaps) {
+    if (!commonAcronyms.has(m[1]) && !found.some(e => e.toLowerCase() === m[1].toLowerCase())) {
+      found.push(m[1])
+    }
+  }
+
   return found
 }
 
@@ -407,6 +431,32 @@ function detectTopic(text) {
   return 'generic_unknown'
 }
 
+// ── League/Sport Detection ────────────────────────────
+// detectTopic buckets every sport into one 'sports_championship'
+// topic — it has no concept of WHICH sport. That let "Milwaukee Bucks
+// win the NBA Finals" match "2027 Pro Baseball Champion - Milwaukee"
+// purely on the shared city name and the word "Champion", since the
+// event-group matcher (which synthesizes a title from each event and
+// scores those against each other first) had no signal to catch that
+// one event title says "NBA" and the other says "Baseball".
+function detectLeague(text) {
+  if (/\bnba\b/i.test(text)) return 'nba'
+  if (/\bnfl\b/i.test(text)) return 'nfl'
+  if (/\b(mlb|baseball)\b/i.test(text)) return 'mlb'
+  if (/\bnhl\b/i.test(text)) return 'nhl'
+  if (/\b(premier\s+league|\bepl\b)\b/i.test(text)) return 'premier_league'
+  if (/\bla\s+liga\b/i.test(text)) return 'la_liga'
+  if (/\bserie\s+a\b/i.test(text)) return 'serie_a'
+  if (/\bbundesliga\b/i.test(text)) return 'bundesliga'
+  if (/\bligue\s+1\b/i.test(text)) return 'ligue_1'
+  if (/\bchampions\s+league\b/i.test(text)) return 'champions_league'
+  if (/\bmls\b/i.test(text)) return 'mls'
+  if (/\bufc\b/i.test(text)) return 'ufc'
+  if (/\bbasketball\b/i.test(text)) return 'nba'
+  if (/\bhockey\b/i.test(text)) return 'nhl'
+  return null
+}
+
 // ── Action Detection ─────────────────────────────────
 
 const ACTION_RULES = [
@@ -414,6 +464,13 @@ const ACTION_RULES = [
   { patterns: [/\brun\s+for\b/i, /\brun\s+in\s+the\b/i, /\brunning\s+for\b/i, /\benter\s+the\s+race\b/i, /\bseek\s+(the\s+)?(presidency|nomination|office)\b/i, /\bannounc\w*\b(?:\s+\w+){0,3}\s+(run|candidacy|campaign)\b/i, /\bwho\s+will\s+run\b/i, /\bcandidat\w*/i], action: 'run_for' },
   { patterns: [/\bendors\w*/i], action: 'endorse' },
   { patterns: [/\bnominat\w*/i, /\bnominee\b/i], action: 'be_nominee' },
+  // Must come before 'win' — "MVP Finalists" and "Championship
+  // Qualifiers" are a different, much higher-probability claim than
+  // actually winning, but both previously fell to action:'unknown'
+  // (no pattern matched "finalist"/"qualifier"), so the mismatch with
+  // the other side's 'win' only drew a token 2-point penalty instead
+  // of being recognized as a different claim entirely.
+  { patterns: [/\bfinalists?\b/i, /\bqualifiers?\b/i, /\bqualify\b/i], action: 'finalist' },
   { patterns: [/\bwin\b/i, /\bwinner\b/i, /\bchampion\b/i, /\bwon\b/i, /\bvictory\b/i, /\bdefeat\b/i], action: 'win' },
   { patterns: [/\belect\w*/i, /\bvote\b/i], action: 'win' }, // "elected" = win variant
   { patterns: [/\b(hit|reach|exceed|surpass|pass)\b/i], action: 'reach' },
@@ -472,7 +529,17 @@ function extractNumericTarget(text) {
   const bpsMatch = text.match(/(\d+)\s*(bps|basis\s+points)/i)
   if (bpsMatch) return parseFloat(bpsMatch[1])
 
-  // Large round numbers in context: "above 100000", "hit 150K"
+  // Large round numbers in context: "above 100000", "hit 150K" — but
+  // NOT a number that's actually part of an index's own name ("S&P
+  // 500", "Nasdaq 100", "Dow 30"). Without this exclusion, "500" gets
+  // read off "S&P 500" appearing in either side's text (even just in
+  // a rules/description blurb) as if it were an actual price target,
+  // letting two markets that both merely *mention* the S&P 500 match
+  // on a false "same target" bonus regardless of what they're about.
+  if (/\b(s&p|nasdaq|dow(\s+jones)?)\s+\d{2,4}\b/i.test(text)) {
+    const strippedText = text.replace(/\b(s&p|nasdaq|dow(\s+jones)?)\s+\d{2,4}\b/gi, '')
+    return extractNumericTarget(strippedText)
+  }
   const numMatch = text.match(/\b(\d{3,})\s*([KMBkmb])?\b/)
   if (numMatch) {
     const suffix = (numMatch[2] || '').toUpperCase()
@@ -498,19 +565,53 @@ function extractNumericTarget(text) {
 // numeric-mismatch signal at all. Scoped specifically to counting nouns
 // to avoid misfiring on coincidental small numbers elsewhere in the text
 // (e.g. "Top 3 song", "Group of 7").
+// Normalizes a matched counting noun to a stable key ("cuts" and "rate
+// cuts" both mean the same thing; "shutdowns" and "solutions" don't).
+function normalizeCountNoun(noun) {
+  const n = noun.toLowerCase().replace(/s$/, '')
+  if (n === 'rate cut' || n === 'cut') return 'cut'
+  if (n === 'rate hike' || n === 'hike') return 'hike'
+  return n
+}
+
 function extractCountTarget(text) {
+  const NOUN_GROUP = '(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?|times?|meetings?|shutdowns?|solutions?)'
   // Explicit digits take priority — more reliable than inferring "zero"
   // from loose phrasing, and avoids a boilerplate "...resolves NO if
   // zero cuts occur" line buried in a market's rules text silently
   // overriding an explicit subtitle count like "- 2 cuts".
-  const match = text.match(/\b(\d{1,3})\s*(?:\+|or more|or fewer|or less)?\s*(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?|times?|meetings?)\b/i)
-  if (match) return parseInt(match[1], 10)
+  const match = text.match(new RegExp(`\\b(\\d{1,3})\\s*(?:\\+|or more|or fewer|or less)?\\s*${NOUN_GROUP}\\b`, 'i'))
+  if (match) return { value: parseInt(match[1], 10), noun: normalizeCountNoun(match[2]) }
 
   // "no rate cuts" / "zero dissenting votes" / "no Fed rate hikes" —
   // allow up to two words between "no/zero" and the counting noun so
   // phrasing like "no Fed rate cuts" (not just "no rate cuts") matches.
-  if (/\b(no|zero)\b(?:\s+\w+){0,2}\s+(cuts?|hikes?|rate cuts?|rate hikes?|dissenting votes?|votes?|launches?)\b/i.test(text)) return 0
+  const zeroMatch = text.match(new RegExp(`\\b(no|zero)\\b(?:\\s+\\w+){0,2}\\s+${NOUN_GROUP}\\b`, 'i'))
+  if (zeroMatch) return { value: 0, noun: normalizeCountNoun(zeroMatch[2]) }
   return null
+}
+
+// ── Narrowing Qualifier Detection ────────────────────
+// "Will Google have the best AI model" vs "best CODING model - Google"
+// share an entity and a date but ask fundamentally different-scope
+// questions — one about general AI capability, one specifically about
+// coding. No existing signal (topic/action/scope) catches a narrowing
+// adjective present on one side and absent on the other, so the
+// shared-entity bonus went uncontested. This was the single most
+// recurring false-positive pattern found auditing live matches.
+const QUALIFIER_WORDS = [
+  'coding', 'code', 'math', 'reasoning', 'image', 'video', 'audio',
+  'agentic', 'multimodal', 'open-source', 'open source', 'chinese',
+  'enterprise', 'benchmark',
+]
+
+function extractQualifiers(text) {
+  const lower = text.toLowerCase()
+  const found = new Set()
+  for (const w of QUALIFIER_WORDS) {
+    if (lower.includes(w)) found.add(w)
+  }
+  return found
 }
 
 // ── Polarity Detection ───────────────────────────────
@@ -631,9 +732,11 @@ export function buildFingerprint(market) {
 
   const primaryEntity = extractPrimaryEntity(q, qEntities)
   const topic = detectTopic(combined)
+  const league = detectLeague(combined)
   const action = detectAction(q)
   const scope = detectScope(q)
   const electionStage = detectElectionStage(q)
+  const qualifiers = extractQualifiers(combined)
   const dateBucket = buildDateBucket(market.endDate)
   const yearInText = extractYearFromText(combined)
   const monthInText = extractMonthFromText(combined)
@@ -655,9 +758,11 @@ export function buildFingerprint(market) {
     entity: primaryEntity,
     allEntities,
     topic,
+    league,
     action,
     scope,
     electionStage,
+    qualifiers,
     dateBucket,
     yearInText,
     monthInText,
