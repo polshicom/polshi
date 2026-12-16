@@ -411,7 +411,8 @@ function detectTopic(text) {
 
 const ACTION_RULES = [
   // Order matters — more specific patterns first
-  { patterns: [/\brun\s+for\b/i, /\brun\s+in\s+the\b/i, /\brunning\s+for\b/i, /\benter\s+the\s+race\b/i, /\bseek\s+(the\s+)?(presidency|nomination|office)\b/i, /\bannounce\w*\s+(a\s+)?run\b/i, /\bcandidat\w*/i], action: 'run_for' },
+  { patterns: [/\brun\s+for\b/i, /\brun\s+in\s+the\b/i, /\brunning\s+for\b/i, /\benter\s+the\s+race\b/i, /\bseek\s+(the\s+)?(presidency|nomination|office)\b/i, /\bannounc\w*\b(?:\s+\w+){0,3}\s+(run|candidacy|campaign)\b/i, /\bwho\s+will\s+run\b/i, /\bcandidat\w*/i], action: 'run_for' },
+  { patterns: [/\bendors\w*/i], action: 'endorse' },
   { patterns: [/\bnominat\w*/i, /\bnominee\b/i], action: 'be_nominee' },
   { patterns: [/\bwin\b/i, /\bwinner\b/i, /\bchampion\b/i, /\bwon\b/i, /\bvictory\b/i, /\bdefeat\b/i], action: 'win' },
   { patterns: [/\belect\w*/i, /\bvote\b/i], action: 'win' }, // "elected" = win variant
@@ -555,6 +556,26 @@ function extractMonthFromText(text) {
   return null
 }
 
+// ── Election Stage Detection ──────────────────────────
+// Prevents "win the general election" from matching "announce a
+// candidacy", "win a state primary", or "be endorsed" for the same
+// person — detectAction/detectTopic alone treat these as the same
+// claim (shared entity + shared "election" topic + often even the
+// same 'win' action, since "primary winner" and "announce a run"
+// both slip past ACTION_RULES in ways that don't distinguish them).
+// This is an independent, stricter signal: these are different claims
+// about the same person, not different phrasings of the same claim.
+
+function detectElectionStage(text) {
+  if (/\bendors\w*/i.test(text)) return 'endorsement'
+  if (/\b(primary|caucus)\b/i.test(text)) return 'primary_or_caucus'
+  if (/\b(nominat\w*|nominee)\b/i.test(text)) return 'nomination'
+  if (/\bannounc\w*\b(?:\s+\w+){0,3}\s+(run|candidacy|campaign)\b/i.test(text)) return 'announce_candidacy'
+  if (/\bwho\s+will\s+run\b/i.test(text) || /\brun\s+for\s+president\b/i.test(text)) return 'announce_candidacy'
+  if (/\b(general\s+election|presidential\s+election|win\s+the\s+presidency|us\s+presidential\s+election)\b/i.test(text)) return 'general_election'
+  return null
+}
+
 // ── Scope Detection (tournament vs group vs match) ───
 // Prevents "Win World Cup" from matching "Win Group B of World Cup"
 
@@ -612,6 +633,7 @@ export function buildFingerprint(market) {
   const topic = detectTopic(combined)
   const action = detectAction(q)
   const scope = detectScope(q)
+  const electionStage = detectElectionStage(q)
   const dateBucket = buildDateBucket(market.endDate)
   const yearInText = extractYearFromText(combined)
   const monthInText = extractMonthFromText(combined)
@@ -635,6 +657,7 @@ export function buildFingerprint(market) {
     topic,
     action,
     scope,
+    electionStage,
     dateBucket,
     yearInText,
     monthInText,

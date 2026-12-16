@@ -445,6 +445,18 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
     if (pmFp.scope !== kmFp.scope) { penalty += 15; reasons.push('diff scope') }
   }
 
+  // Signal 6b: Election stage match — "win the general election",
+  // "win a state primary", "announce a candidacy", and "be endorsed"
+  // are different claims about the same person, not different
+  // phrasings of one claim. Without this, shared entity + shared
+  // "election" topic + a same/unknown action was routinely enough to
+  // match "will X win the presidency" to "who will X be endorsed by"
+  // or "who will be first to announce a run" or "win the Iowa primary".
+  if (pmFp.electionStage && kmFp.electionStage && pmFp.electionStage !== kmFp.electionStage) {
+    penalty += 25
+    reasons.push('diff election stage')
+  }
+
   // Signal 7: Year match
   const pmYear = pmFp.yearInText
   const kmYear = kmFp.yearInText
