@@ -341,13 +341,14 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
   // Signal 3: Canonical entity overlap from fingerprints
   const pmEntities = new Set((pmFp.allEntities || []).map(e => e.toLowerCase()))
   const kmEntities = new Set((kmFp.allEntities || []).map(e => e.toLowerCase()))
+  let entityOverlap = 0
+  let meaningfulEntityOverlap = false
   if (pmEntities.size > 0 && kmEntities.size > 0) {
-    let entityOverlap = 0
     for (const e of pmEntities) {
       if (kmEntities.has(e)) entityOverlap++
     }
     const entityRatio = entityOverlap / Math.min(pmEntities.size, kmEntities.size)
-    if (entityRatio >= 0.5) { bonus += 12; reasons.push(`${entityOverlap} entities`) }
+    if (entityRatio >= 0.5) { bonus += 12; reasons.push(`${entityOverlap} entities`); meaningfulEntityOverlap = true }
 
     // Primary entity must match if both have one
     if (pmFp.entity && kmFp.entity) {
@@ -356,6 +357,7 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
       if (pmPrimary === kmPrimary || pmPrimary.includes(kmPrimary) || kmPrimary.includes(pmPrimary)) {
         bonus += 8
         reasons.push('same subject')
+        meaningfulEntityOverlap = true
       } else if (entityOverlap === 0) {
         penalty += 12
         reasons.push('diff subject')
@@ -400,6 +402,20 @@ function scorePair(pm, km, pmData, kmData, eventConfirmed = false) {
     // afford to pull its own weight again instead of being nearly inert.
     penalty += 5
     reasons.push('topic unclear on one side')
+  }
+
+  // Signal 4b: Both sides completely unclassifiable — no recognizable
+  // topic AND no shared entity. Real matches almost always carry at
+  // least one of those (a specific company/person/place, or a
+  // recognizable topic like "fed_rates"); two generic numeric-threshold
+  // questions with neither ("average GPU rental price" vs "broccoli
+  // prices", both equally topic-less) are agreeing only by coincidence
+  // — same year/month/target/action, because thousands of unrelated
+  // "X above $Y in [month]" markets exist on both platforms. Without
+  // this, that coincidence alone was enough to clear the match bar.
+  if (!pmHasTopic && !kmHasTopic && !meaningfulEntityOverlap) {
+    penalty += 25
+    reasons.push('no topic or entity signal on either side')
   }
 
   // Signal 5: Action match
