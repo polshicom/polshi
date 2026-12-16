@@ -92,8 +92,23 @@ function overlapCoefficient(setA, setB) {
 function questionContainsAnswer(question, answer) {
   const qLower = question.toLowerCase()
   if (qLower.includes(answer)) return true
-  const words = answer.split(/\s+/).filter(w => w.length >= 3)
-  return words.length > 0 && words.every(w => qLower.includes(w))
+  const allWords = answer.split(/\s+/)
+  const sigWords = allWords.filter(w => w.length >= 3)
+  if (sigWords.length === 0 || !sigWords.every(w => qLower.includes(w))) return false
+  // Kalshi occasionally truncates a subtitle mid-word (seen live: "Los
+  // Angeles L" for "Lakers"). The dropped trailing fragment is exactly
+  // what would disambiguate it from a same-prefix sibling outcome
+  // ("Los Angeles C" for Clippers) — without this, both candidates pass
+  // equally since "los"/"angeles" alone match either team. Require that
+  // short leftover fragment to match at a real word-start, not just
+  // appear as a substring anywhere (which a single letter almost always
+  // would).
+  const lastWord = allWords[allWords.length - 1]
+  if (lastWord.length > 0 && lastWord.length < 3 && !sigWords.includes(lastWord)) {
+    const escaped = lastWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (!new RegExp(`\\b${escaped}`, 'i').test(qLower)) return false
+  }
+  return true
 }
 
 // ── Pre-computed Market Data ────────────────────────
